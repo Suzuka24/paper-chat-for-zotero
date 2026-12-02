@@ -2,6 +2,14 @@
 
 All notable changes to this project are documented here.
 
+## [0.6.9] - 2026-12-02
+
+### Fixed
+
+- Fixed a startup hang that could prevent the Paper Chat pane from appearing on a clean Zotero profile.
+- Updated the Windows and macOS bridge installers to Codex App Server 0.173.0 for newer account-available models.
+- Reloaded the model catalog when revisiting a pane after five minutes or clicking Refresh, kept the previous list on a temporary failure, and displayed new reasoning effort levels correctly.
+
 ## [0.6.8] - 2026-10-20
 
 ### Fixed

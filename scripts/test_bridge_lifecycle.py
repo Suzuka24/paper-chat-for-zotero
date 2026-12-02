@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import unittest
+from unittest.mock import Mock
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +58,25 @@ class FakeApp(SERVER.CodexAppServer):
 
 
 class ThreadLifecycleTests(unittest.TestCase):
+    def test_model_list_follows_cursors_without_requesting_hidden_models(self) -> None:
+        app = FakeApp()
+        first = {"model": "first", "supportedReasoningEfforts": [{"reasoningEffort": "ultra"}]}
+        second = {"model": "second"}
+        app.request = Mock(side_effect=[
+            {"data": [first], "nextCursor": "page-2"},
+            {"data": [second], "nextCursor": None},
+        ])
+        self.assertEqual(app.models(), {"data": [first, second], "nextCursor": None})
+        self.assertEqual(app.request.call_args_list[1].args, (
+            "model/list", {"limit": 100, "includeHidden": False, "cursor": "page-2"},
+        ))
+
+    def test_model_list_rejects_repeated_cursor(self) -> None:
+        app = FakeApp()
+        app.request = Mock(return_value={"data": [], "nextCursor": "page-2"})
+        with self.assertRaisesRegex(SERVER.BridgeError, "repeated cursor"):
+            app.models()
+
     def test_new_threads_use_non_interactive_app_server_source(self) -> None:
         self.assertEqual(SERVER.SESSION_SOURCE, "app-server")
 

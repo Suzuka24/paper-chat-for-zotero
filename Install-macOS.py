@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 
 
-DEFAULT_CODEX_VERSION = "rust-v0.157.1"
+DEFAULT_CODEX_VERSION = "rust-v0.173.0"
 LAUNCH_LABEL = "io.github.suzuka24.paper-chat-for-zotero-bridge"
 
 
@@ -246,14 +246,13 @@ def main() -> int:
     (install_root / "python-bin.txt").chmod(0o600)
     ensure_token(install_root / "token.txt")
 
-    if not component_matches_version(app_server, args.codex_version):
-        if args.skip_download:
-            raise RuntimeError("The installed Codex App Server does not match --codex-version; --skip-download cannot be used.")
-        install_codex_component(args.codex_version, "codex-app-server", app_server)
-    if not code_mode_host.is_file():
-        if args.skip_download:
-            raise RuntimeError("Codex Code Mode Host is not installed; --skip-download cannot be used.")
+    update_app_server = not component_matches_version(app_server, args.codex_version)
+    if args.skip_download and (update_app_server or not code_mode_host.is_file()):
+        raise RuntimeError("Codex components are missing or out of date; --skip-download cannot be used.")
+    if update_app_server or not code_mode_host.is_file():
         install_codex_component(args.codex_version, "codex-code-mode-host", code_mode_host)
+    if update_app_server:
+        install_codex_component(args.codex_version, "codex-app-server", app_server)
     for executable in (app_server, code_mode_host):
         executable.chmod(executable.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 

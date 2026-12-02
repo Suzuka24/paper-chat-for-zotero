@@ -18,6 +18,7 @@ var ZoteroCodexChatPlugin = (() => {
     let pluginRootURI = "";
     let readerSelectionHandler = null;
     let codexProjectPath = "";
+    const MODEL_REFRESH_MS = 5 * 60 * 1000;
 
     const EN_UI = {
         pluginName: "Paper Chat for Zotero",
@@ -28,13 +29,17 @@ var ZoteroCodexChatPlugin = (() => {
         effortMedium: "Medium",
         effortHigh: "High",
         effortXhigh: "Extra high",
+        effortMax: "Max",
+        effortUltra: "Ultra",
+        modelRefreshFailed: "Could not refresh Codex models: {error}",
+        noCodexModels: "Codex returned no available models",
         newChatTitle: "Start a separate conversation for the current paper",
         historyTitle: "Conversation history for the current paper",
         rename: "Rename",
         delete: "Delete",
         paperLoading: "Loading paper…",
         readonlyHint: "Codex will read the current PDF in a read-only sandbox",
-        refreshNotesTitle: "Reload notes for the current item",
+        refreshNotesTitle: "Reload Codex models and notes for the current item",
         refresh: "Refresh",
         noteTargetTitle: "Target note for messages and the full conversation",
         append: "Append",
@@ -1102,10 +1107,13 @@ item-pane-sidenav .btn[data-pane="${PANE_ID}"]{overflow:hidden;color:transparent
         return liveBody?.isConnected ? liveBody : body;
     }
 
-    async function applyItemPaneCompatibility(win) {
+    function applyItemPaneCompatibility(win) {
         if (!win?.customElements) return;
-        await win.customElements.whenDefined("item-pane-custom-section");
-        const SectionElement = win.customElements.get("item-pane-custom-section");
+        const tag = "item-pane-custom-section";
+        // Zotero loads this element on first creation. Waiting for its
+        // definition before registering the first plugin section can hang.
+        if (!win.customElements.get(tag)) win.document.createXULElement(tag);
+        const SectionElement = win.customElements.get(tag);
         const prototype = SectionElement?.prototype;
         if (!prototype || itemPaneCompatibilityPatches.has(prototype)) return;
         const originalSetL10nID = prototype.setL10nID;
@@ -1233,8 +1241,11 @@ item-pane-sidenav .btn[data-pane="${PANE_ID}"]{overflow:hidden;color:transparent
             this.notePicker.addEventListener("command", () => this.addSelectedNote());
             const noteContextRow = html(this.doc, "div", "zcc-note-context-row");
             this.refreshNotesButton = nativeButton(this.doc, ui("refresh", "刷新"));
-            this.refreshNotesButton.title = ui("refreshNotesTitle", "重新读取当前条目的笔记信息");
-            this.refreshNotesButton.addEventListener("click", () => this.refreshNotes());
+            this.refreshNotesButton.title = ui("refreshNotesTitle", "刷新 Codex 模型及当前条目的笔记");
+            this.refreshNotesButton.addEventListener("click", async () => {
+                if (this.paper?.parent) await this.refreshNotes();
+                await this.refreshModels(true);
+            });
             noteContextRow.append(this.notePicker, this.refreshNotesButton);
             const noteSave = html(this.doc, "div", "zcc-note-save");
             this.noteTargetPicker = nativeMenuList(this.doc);
@@ -1401,7 +1412,8 @@ item-pane-sidenav .btn[data-pane="${PANE_ID}"]{overflow:hidden;color:transparent
             if (!conversation || conversation === this.activeConversation) return;
             this.activeConversation = conversation;
             this.paperHistory.activeConversationId = conversation.id;
-            this.model.value = conversation.model || pref("model", this.model.value);
+            const preferredModel = conversation.model || pref("model", this.model.value);
+            if (menuItems(this.model).some(option => option.value === preferredModel)) this.model.value = preferredModel;
             this.updateEfforts();
             if (conversation.effort && menuItems(this.effort).some(option => option.value === conversation.effort)) {
                 this.effort.value = conversation.effort;
@@ -1506,33 +1518,44 @@ item-pane-sidenav .btn[data-pane="${PANE_ID}"]{overflow:hidden;color:transparent
                 this.noteSaveMode.disabled = true;
             }
             if (!this.availableModels.length) await this.refreshModels();
+            else void this.refreshModels();
         }
 
-        async refreshModels() {
+        async refreshModels(force = false) {
+            if (this.busy || this.refreshingModels || (!force && Date.now() - (this.modelsCheckedAt || 0) < MODEL_REFRESH_MS)) return;
+            this.refreshingModels = true;
+            this.modelsCheckedAt = Date.now();
             try {
                 const response = await bridgeFetch(this.win, "/models");
                 const data = await response.json();
-                const models = data.data || [];
+                const models = (data.data || []).filter(entry => entry.model || entry.id);
+                if (!models.length) throw new Error(ui("noCodexModels", "Codex 未返回可用模型"));
+                if (this.busy || !this.root.isConnected) return;
+                if (this.availableModels.length && JSON.stringify(models) === JSON.stringify(this.availableModels)) {
+                    if (force) this.status.textContent = ui("connected", "已连接本地 Codex");
+                    return;
+                }
+                const initialLoad = !this.availableModels.length;
+                const selectedModel = this.model.value;
+                const selectedEffort = this.effort.value;
                 this.availableModels = models;
-                const saved = pref("model", "");
+                const saved = initialLoad ? (this.activeConversation?.model || pref("model", "")) : selectedModel;
                 const modelItems = [];
                 for (const entry of models) {
                     const value = entry.model || entry.id;
                     modelItems.push(nativeMenuItem(this.doc, entry.displayName || value, value, entry.description || ""));
                 }
                 replaceMenuItems(this.model, modelItems);
-                const defaultModel = models.find(entry => entry.isDefault)?.model || models.find(entry => entry.isDefault)?.id || "";
+                const defaultEntry = models.find(entry => entry.isDefault) || models[0];
+                const defaultModel = defaultEntry.model || defaultEntry.id;
                 this.model.value = saved && menuItems(this.model).some(item => item.value === saved) ? saved : defaultModel;
                 this.updateEfforts();
-                if (this.activeConversation?.model && menuItems(this.model).some(option => option.value === this.activeConversation.model)) {
-                    this.model.value = this.activeConversation.model;
-                    this.updateEfforts();
+                const preferredEffort = initialLoad ? this.activeConversation?.effort : selectedEffort;
+                if (preferredEffort && menuItems(this.effort).some(option => option.value === preferredEffort)) {
+                    this.effort.value = preferredEffort;
                 }
-                if (this.activeConversation?.effort && menuItems(this.effort).some(option => option.value === this.activeConversation.effort)) {
-                    this.effort.value = this.activeConversation.effort;
-                }
-                if (this.model.value) setPref("model", this.model.value);
                 this.status.textContent = ui("connected", "已连接本地 Codex");
+                if (!initialLoad) return;
                 try {
                     await historyStore.migrateThreadLifecycle(this.win);
                 } catch (error) {
@@ -1540,21 +1563,39 @@ item-pane-sidenav .btn[data-pane="${PANE_ID}"]{overflow:hidden;color:transparent
                     this.status.textContent = ui("lifecycleMigrationFailed", `会话整理将在稍后重试：${error.message}`, { error: error.message });
                 }
             } catch (error) {
+                if (this.busy || !this.root.isConnected) return;
+                if (this.availableModels.length) {
+                    if (force) this.status.textContent = ui("modelRefreshFailed", `刷新 Codex 模型失败：${error.message}`, { error: error.message });
+                    return;
+                }
                 replaceMenuItems(this.model, [nativeMenuItem(this.doc, ui("disconnected", "Codex 未连接"), "")]);
                 this.status.textContent = ui("runBridge", "请运行 Start-Bridge.ps1");
                 this.addMessage("error", ui("bridgeError", `无法连接本地桥接服务：${error.message}\n请先运行项目中的 Install.ps1 或 bridge/Start-Bridge.ps1。`, { error: error.message }));
+            } finally {
+                this.refreshingModels = false;
             }
         }
 
         updateEfforts() {
             const model = this.availableModels.find(entry => (entry.model || entry.id) === this.model.value);
             const supported = model?.supportedReasoningEfforts || [];
-            if (!supported.length) return;
+            if (!supported.length) {
+                replaceMenuItems(this.effort, []);
+                return;
+            }
             const saved = pref("effort", model.defaultReasoningEffort || "medium");
             const effortItems = [];
             for (const entry of supported) {
                 const value = entry.reasoningEffort;
-                const label = value === "xhigh" ? ui("effortXhigh", "极高") : value === "high" ? ui("effortHigh", "高") : value === "medium" ? ui("effortMedium", "中") : ui("effortLow", "低");
+                const labels = {
+                    low: ui("effortLow", "低"),
+                    medium: ui("effortMedium", "中"),
+                    high: ui("effortHigh", "高"),
+                    xhigh: ui("effortXhigh", "极高"),
+                    max: ui("effortMax", "最高"),
+                    ultra: ui("effortUltra", "Ultra"),
+                };
+                const label = Object.hasOwn(labels, value) ? labels[value] : value;
                 effortItems.push(nativeMenuItem(this.doc, label, value, entry.description || ""));
             }
             replaceMenuItems(this.effort, effortItems);
@@ -2132,7 +2173,7 @@ item-pane-sidenav .btn[data-pane="${PANE_ID}"]{overflow:hidden;color:transparent
         }
         for (const win of Zotero.getMainWindows()) {
             try {
-                await applyItemPaneCompatibility(win);
+                applyItemPaneCompatibility(win);
             } catch (error) {
                 Zotero.logError(error);
             }
@@ -2202,7 +2243,7 @@ item-pane-sidenav .btn[data-pane="${PANE_ID}"]{overflow:hidden;color:transparent
     }
 
     async function onMainWindowLoad(win) {
-        await applyItemPaneCompatibility(win);
+        applyItemPaneCompatibility(win);
         cleanupLegacyUI(win);
     }
 

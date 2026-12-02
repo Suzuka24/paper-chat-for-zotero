@@ -3,9 +3,9 @@
     "paper-chat-for-zotero@suzuka24.github.io": {
       "updates": [
         {
-          "version": "0.6.8",
-          "update_link": "https://github.com/Suzuka24/paper-chat-for-zotero/releases/download/v0.6.8/paper-chat-for-zotero.xpi",
-          "update_hash": "sha256:c179d6ee91ad03a5ba5d9d4e7fb46e106cb00dc9eff0f420bf0b858ccd3314ae",
+          "version": "0.6.9",
+          "update_link": "https://github.com/Suzuka24/paper-chat-for-zotero/releases/download/v0.6.9/paper-chat-for-zotero.xpi",
+          "update_hash": "sha256:32ae35e4c37abface853887f3cf6e7958c9f7ef59afb29954070a397c298243b",
           "applications": {
             "zotero": {
               "strict_min_version": "9.0.0",

@@ -73,7 +73,7 @@ class CodexAppServer:
                 "clientInfo": {
                     "name": "paper_chat_for_zotero",
                     "title": "Paper Chat for Zotero",
-                    "version": "0.6.8",
+                    "version": "0.6.9",
                 }
             },
             timeout=30,
@@ -195,9 +195,19 @@ class CodexAppServer:
         return self.request("account/read", {"refreshToken": False}, timeout=30)
 
     def models(self) -> dict[str, Any]:
-        return self.request(
-            "model/list", {"limit": 100, "includeHidden": False}, timeout=30
-        )
+        params: dict[str, Any] = {"limit": 100, "includeHidden": False}
+        models = []
+        seen_cursors = set()
+        while True:
+            page = self.request("model/list", params, timeout=30)
+            models.extend(page["data"])
+            cursor = page.get("nextCursor")
+            if not cursor:
+                return {"data": models, "nextCursor": None}
+            if cursor in seen_cursors:
+                raise BridgeError("Codex model/list returned a repeated cursor")
+            seen_cursors.add(cursor)
+            params = {**params, "cursor": cursor}
 
     @staticmethod
     def web_search_mode(body: dict[str, Any]) -> str:

@@ -1,7 +1,7 @@
 param(
     [switch]$NoAutoStart,
     [switch]$SkipDownload,
-    [string]$CodexVersion = 'rust-v0.157.1'
+    [string]$CodexVersion = 'rust-v0.173.0'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -71,13 +71,13 @@ if (-not $appServerVersionMatches -or -not (Test-Path -LiteralPath $codeModeHost
         'x86_64'
     }
     foreach ($component in @(
-        @{ Name = 'codex-app-server'; Destination = $appServer },
-        @{ Name = 'codex-code-mode-host'; Destination = $codeModeHost }
+        @{ Name = 'codex-code-mode-host'; Destination = $codeModeHost },
+        @{ Name = 'codex-app-server'; Destination = $appServer }
     )) {
         if ($component.Name -eq 'codex-app-server' -and $appServerVersionMatches) {
             continue
         }
-        if ($component.Name -eq 'codex-code-mode-host' -and (Test-Path -LiteralPath $component.Destination -PathType Leaf)) {
+        if ($component.Name -eq 'codex-code-mode-host' -and $appServerVersionMatches -and (Test-Path -LiteralPath $component.Destination -PathType Leaf)) {
             continue
         }
         $assetName = "$($component.Name)-$architecture-pc-windows-msvc.exe"

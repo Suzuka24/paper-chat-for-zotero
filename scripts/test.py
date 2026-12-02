@@ -57,6 +57,8 @@ def main() -> int:
         raise RuntimeError("The note refresh control must remain a text-only button.")
     if "details.initPaneOrder" in main_script or "details.changePaneOrder" in main_script:
         raise RuntimeError("Paper Chat must not move Zotero item-pane DOM nodes after initialization.")
+    if "customElements.whenDefined" in main_script:
+        raise RuntimeError("Waiting for a lazy Zotero pane element before registration can block startup.")
     if 'pane.style.setProperty("order", String(order))' not in main_script:
         raise RuntimeError("Paper Chat content order must follow the current Zotero sidenav icon order.")
     if "MutationObserver(sync)" not in main_script or "observer.observe(sidenav, { childList: true, subtree: true })" not in main_script:
